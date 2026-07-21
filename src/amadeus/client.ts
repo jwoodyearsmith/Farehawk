@@ -12,6 +12,9 @@ async function getAccessToken(): Promise<string> {
   if (tokenCache && tokenCache.expiresAt > Date.now() + 5_000) {
     return tokenCache.token;
   }
+  if (!env.AMADEUS_CLIENT_ID || !env.AMADEUS_CLIENT_SECRET) {
+    throw new Error("Amadeus credentials not set (AMADEUS_CLIENT_ID/AMADEUS_CLIENT_SECRET) — the self-service tier this app used was shut down 2026-07-17, so this is expected unless you have a replacement key");
+  }
 
   const res = await fetch(`${HOSTS[env.AMADEUS_ENV]}/v1/security/oauth2/token`, {
     method: "POST",

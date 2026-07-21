@@ -2,9 +2,14 @@ import "dotenv/config";
 import { z } from "zod";
 
 const schema = z.object({
-  AMADEUS_CLIENT_ID: z.string().min(1, "AMADEUS_CLIENT_ID is required"),
-  AMADEUS_CLIENT_SECRET: z.string().min(1, "AMADEUS_CLIENT_SECRET is required"),
+  // Amadeus for Developers' self-service tier was shut down permanently on 2026-07-17.
+  // Kept optional, not required, since amadeus/hotels.ts + amadeus/ratings.ts (accommodation
+  // search) still reference it and degrade gracefully per-request rather than needing this at startup.
+  AMADEUS_CLIENT_ID: z.string().optional(),
+  AMADEUS_CLIENT_SECRET: z.string().optional(),
   AMADEUS_ENV: z.enum(["test", "production"]).default("test"),
+  KIWI_API_KEY: z.string().min(1, "KIWI_API_KEY is required"),
+  SERPAPI_API_KEY: z.string().optional(),
   TRAVELPAYOUTS_TOKEN: z.string().optional(),
   TRAVELPAYOUTS_MARKER: z.string().optional(),
   TELEGRAM_BOT_TOKEN: z.string().optional(),

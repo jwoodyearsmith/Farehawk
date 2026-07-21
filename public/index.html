@@ -9,6 +9,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
+  <!--
+    Leaflet + CARTO dark tiles for the "Explore anywhere" map: free, no API key,
+    and no bundler needed to match this app's plain HTML/CSS/JS setup (vs.
+    Mapbox GL, which needs an access token and is heavier for ~10 pins).
+  -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 </head>
 <body>
   <div class="radar-field" aria-hidden="true">
@@ -44,13 +51,15 @@
     <!-- FLIGHTS -->
     <section class="panel" id="panel-flights" data-panel="flights">
       <form class="deck" id="form-flights">
-        <div class="field">
+        <div class="field autocomplete-field">
           <label for="f-origin">Origin</label>
-          <input id="f-origin" name="origin" maxlength="3" placeholder="LON" value="LON" required />
+          <input id="f-origin" name="origin" maxlength="3" placeholder="LON" value="LON" autocomplete="off" required />
+          <div class="autocomplete-list" id="f-origin-list" hidden></div>
         </div>
-        <div class="field">
+        <div class="field autocomplete-field" id="f-destination-field">
           <label for="f-destination">Destination</label>
-          <input id="f-destination" name="destination" maxlength="3" placeholder="BCN" value="BCN" required />
+          <input id="f-destination" name="destination" maxlength="24" placeholder="BCN or Anywhere" value="BCN" autocomplete="off" required />
+          <div class="autocomplete-list" id="f-destination-list" hidden></div>
         </div>
         <div class="field">
           <label for="f-depart">Depart</label>
@@ -64,8 +73,36 @@
           <span>Scan flights</span>
         </button>
       </form>
-      <p class="hint">Only personal-item fares departing after your configured hour are shown, per <code>farehawk.config.json</code>.</p>
+      <p class="hint">Only personal-item fares departing after your configured hour are shown, per <code>farehawk.config.json</code>. Set destination to "Anywhere" to explore every registered destination on a map, cheapest first.</p>
       <div class="results" id="results-flights" aria-live="polite"></div>
+
+      <div class="explore" id="explore-flights" hidden>
+        <div class="explore-map-wrap">
+          <div class="explore-map" id="explore-map"></div>
+          <div class="explore-map-overlay" id="explore-map-loading" hidden>
+            <div class="explore-pin-skeleton" style="--x:22%; --y:38%;"></div>
+            <div class="explore-pin-skeleton" style="--x:48%; --y:22%;"></div>
+            <div class="explore-pin-skeleton" style="--x:64%; --y:55%;"></div>
+            <div class="explore-pin-skeleton" style="--x:35%; --y:68%;"></div>
+            <div class="explore-pin-skeleton" style="--x:78%; --y:34%;"></div>
+            <span class="explore-loading-label">Scanning every destination…</span>
+          </div>
+        </div>
+        <div class="explore-list-wrap">
+          <div class="explore-list-head">
+            <span id="explore-count">—</span>
+            <label class="explore-sort">
+              Sort
+              <select id="explore-sort">
+                <option value="price">Price (low → high)</option>
+                <option value="stops">Fewest stops</option>
+                <option value="duration">Shortest duration</option>
+              </select>
+            </label>
+          </div>
+          <div class="explore-list" id="explore-list"></div>
+        </div>
+      </div>
     </section>
 
     <!-- STAYS -->
@@ -98,9 +135,10 @@
     <!-- PACKAGES -->
     <section class="panel" id="panel-packages" data-panel="packages" hidden>
       <form class="deck deck-packages" id="form-packages">
-        <div class="field">
+        <div class="field autocomplete-field">
           <label for="p-origin">Origin</label>
-          <input id="p-origin" name="origin" maxlength="3" placeholder="LON" value="LON" required />
+          <input id="p-origin" name="origin" maxlength="3" placeholder="LON" value="LON" autocomplete="off" required />
+          <div class="autocomplete-list" id="p-origin-list" hidden></div>
         </div>
         <div class="field">
           <label for="p-mode">Destination mode</label>

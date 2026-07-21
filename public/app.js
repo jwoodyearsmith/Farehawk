@@ -24,6 +24,204 @@ document.getElementById("s-checkout").value = isoDaysFromNow(48);
 document.getElementById("p-depart").value = isoDaysFromNow(45);
 document.getElementById("p-return").value = isoDaysFromNow(48);
 
+// ---------- Airport autocomplete ----------
+function wireAirportAutocomplete(inputId, listId) {
+  const input = document.getElementById(inputId);
+  const list = document.getElementById(listId);
+  let results = [];
+  let activeIndex = -1;
+  let debounceTimer;
+
+  function hide() {
+    list.hidden = true;
+    list.innerHTML = "";
+    activeIndex = -1;
+  }
+
+  function render() {
+    if (!results.length) {
+      hide();
+      return;
+    }
+    list.innerHTML = results
+      .map(
+        (a, i) =>
+          `<button type="button" class="autocomplete-option${i === activeIndex ? " is-active" : ""}" data-code="${a.code}">
+            <span class="ac-code">${a.code}</span><span class="ac-name">${a.name} — ${a.city}, ${a.country}</span>
+          </button>`
+      )
+      .join("");
+    list.hidden = false;
+  }
+
+  input.addEventListener("input", () => {
+    const query = input.value.trim();
+    clearTimeout(debounceTimer);
+    if (!query) {
+      results = [];
+      hide();
+      return;
+    }
+    debounceTimer = setTimeout(async () => {
+      try {
+        results = await fetchJSON(`/api/airports?q=${encodeURIComponent(query)}`);
+        activeIndex = -1;
+        render();
+      } catch {
+        hide();
+      }
+    }, 120);
+  });
+
+  list.addEventListener("click", (e) => {
+    const btn = e.target.closest(".autocomplete-option");
+    if (!btn) return;
+    input.value = btn.dataset.code;
+    hide();
+    input.focus();
+  });
+
+  input.addEventListener("keydown", (e) => {
+    if (list.hidden || !results.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      activeIndex = Math.min(activeIndex + 1, results.length - 1);
+      render();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      activeIndex = Math.max(activeIndex - 1, 0);
+      render();
+    } else if (e.key === "Enter" && activeIndex >= 0) {
+      e.preventDefault();
+      input.value = results[activeIndex].code;
+      hide();
+    } else if (e.key === "Escape") {
+      hide();
+    }
+  });
+
+  input.addEventListener("blur", () => {
+    // Let a click on an option register before the list disappears.
+    setTimeout(hide, 150);
+  });
+}
+
+wireAirportAutocomplete("f-origin", "f-origin-list");
+wireAirportAutocomplete("p-origin", "p-origin-list");
+
+// ---------- Destination autocomplete: "Anywhere" + popular/recent chips ----------
+// Distinct from wireAirportAutocomplete above because the destination field
+// mixes three kinds of rows (a pinned "Anywhere" action, quick-select chips,
+// and normal text matches) instead of one flat result list, and typing
+// "Anywhere" as literal input text is how anywhere-mode is selected on submit.
+const RECENT_DESTINATIONS_KEY = "farehawk_recent_destinations";
+
+function getRecentDestinations() {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_DESTINATIONS_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function pushRecentDestination(code) {
+  if (!code || code.toUpperCase() === "ANYWHERE") return;
+  const recent = getRecentDestinations().filter((c) => c !== code);
+  recent.unshift(code);
+  localStorage.setItem(RECENT_DESTINATIONS_KEY, JSON.stringify(recent.slice(0, 5)));
+}
+
+let popularDestinations = [];
+fetchJSON("/api/cities")
+  .then((cities) => {
+    popularDestinations = cities;
+  })
+  .catch(() => {});
+
+function wireDestinationAutocomplete(inputId, listId) {
+  const input = document.getElementById(inputId);
+  const list = document.getElementById(listId);
+  let matches = [];
+  let debounceTimer;
+
+  const anywhereRow = `<button type="button" class="autocomplete-anywhere" data-code="Anywhere">✦ Anywhere — cheapest across every destination</button>`;
+
+  function hide() {
+    list.hidden = true;
+    list.innerHTML = "";
+  }
+
+  function renderChipsAndAnywhere() {
+    const recent = getRecentDestinations();
+    const codes = [...new Set([...recent, ...popularDestinations.map((c) => c.code)])].slice(0, 8);
+    const chipsHtml = codes.length
+      ? `<div class="autocomplete-chips-label">${recent.length ? "Recent &amp; popular" : "Popular destinations"}</div>
+         <div class="autocomplete-chips">${codes
+           .map((code) => {
+             const city = popularDestinations.find((c) => c.code === code);
+             return `<button type="button" class="chip" data-code="${code}">${code}${city ? ` · ${city.name}` : ""}</button>`;
+           })
+           .join("")}</div>`
+      : "";
+    list.innerHTML = anywhereRow + chipsHtml;
+    list.hidden = false;
+  }
+
+  function renderMatches() {
+    list.innerHTML =
+      anywhereRow +
+      matches
+        .map(
+          (a) =>
+            `<button type="button" class="autocomplete-option" data-code="${a.code}">
+              <span class="ac-code">${a.code}</span><span class="ac-name">${a.name} — ${a.city}, ${a.country}</span>
+            </button>`
+        )
+        .join("");
+    list.hidden = false;
+  }
+
+  input.addEventListener("focus", () => {
+    if (!input.value.trim()) renderChipsAndAnywhere();
+  });
+
+  input.addEventListener("input", () => {
+    const query = input.value.trim();
+    clearTimeout(debounceTimer);
+    if (!query) {
+      renderChipsAndAnywhere();
+      return;
+    }
+    debounceTimer = setTimeout(async () => {
+      try {
+        matches = await fetchJSON(`/api/airports?q=${encodeURIComponent(query)}`);
+        renderMatches();
+      } catch {
+        hide();
+      }
+    }, 120);
+  });
+
+  list.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-code]");
+    if (!btn) return;
+    input.value = btn.dataset.code;
+    hide();
+    input.focus();
+  });
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hide();
+  });
+
+  input.addEventListener("blur", () => {
+    // Let a click on an option register before the list disappears.
+    setTimeout(hide, 150);
+  });
+}
+
+wireDestinationAutocomplete("f-destination", "f-destination-list");
+
 // ---------- Packages: destination mode toggle ----------
 const modeSelect = document.getElementById("p-mode");
 const destField = document.getElementById("p-destination-field");
@@ -39,13 +237,14 @@ modeSelect.addEventListener("change", () => {
 // ---------- API status ----------
 const statusEl = document.getElementById("api-status");
 fetch("/api/cities")
-  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
+  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
   .then(() => {
     statusEl.textContent = "ONLINE";
   })
-  .catch(() => {
-    statusEl.textContent = "UNREACHABLE";
+  .catch((err) => {
+    statusEl.textContent = `UNREACHABLE (${err.message})`;
     statusEl.classList.add("is-error");
+    console.error("[farehawk] /api/cities health check failed:", err);
   });
 
 // ---------- Helpers ----------
@@ -70,7 +269,11 @@ function setState(container, message, kind) {
 async function fetchJSON(url) {
   const res = await fetch(url);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || res.statusText);
+  if (!res.ok) {
+    // res.statusText is always "" on HTTP/2 (no reason phrase in the spec), so
+    // it can't be the only fallback — status code always renders something.
+    throw new Error(body.error || `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""} — ${url}`);
+  }
   return body;
 }
 
@@ -87,20 +290,51 @@ function genuinenessTag(flag) {
 }
 
 // ---------- Flights ----------
+const resultsFlightsEl = document.getElementById("results-flights");
+const exploreFlightsEl = document.getElementById("explore-flights");
+
 document.getElementById("form-flights").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = new FormData(e.target);
-  const params = new URLSearchParams();
-  for (const [k, v] of form.entries()) if (v) params.set(k, String(v).toUpperCase());
-  const container = document.getElementById("results-flights");
-  setState(container, "Scanning routes…", "loading");
+  const destinationRaw = String(form.get("destination") || "").trim();
+  const isAnywhere = destinationRaw.toUpperCase() === "ANYWHERE";
   const btn = e.target.querySelector(".scan-btn");
   btn.disabled = true;
+
+  if (isAnywhere) {
+    resultsFlightsEl.hidden = true;
+    exploreFlightsEl.hidden = false;
+    const params = new URLSearchParams();
+    params.set("origin", String(form.get("origin")).toUpperCase());
+    params.set("departureDate", form.get("departureDate"));
+    if (form.get("returnDate")) params.set("returnDate", form.get("returnDate"));
+    showExploreLoading(true);
+    try {
+      const data = await fetchJSON(`/api/flights/anywhere?${params}`);
+      renderExplore(data);
+    } catch (err) {
+      showExploreLoading(false);
+      renderExploreError(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+
+  exploreFlightsEl.hidden = true;
+  resultsFlightsEl.hidden = false;
+  pushRecentDestination(destinationRaw.toUpperCase());
+  const params = new URLSearchParams();
+  for (const [k, v] of form.entries()) {
+    if (!v) continue;
+    params.set(k, String(v).toUpperCase());
+  }
+  setState(resultsFlightsEl, "Scanning routes…", "loading");
   try {
     const data = await fetchJSON(`/api/flights?${params}`);
-    renderFlights(container, data);
+    renderFlights(resultsFlightsEl, data);
   } catch (err) {
-    setState(container, `Scan failed: ${err.message}`, "error");
+    setState(resultsFlightsEl, `Scan failed: ${err.message}`, "error");
   } finally {
     btn.disabled = false;
   }
@@ -133,6 +367,144 @@ function renderFlights(container, data) {
     </article>`
     )
     .join("");
+}
+
+// ---------- Explore anywhere: map + sortable list ----------
+let exploreMap;
+let exploreMarkers = [];
+let currentExploreData = null;
+let currentExploreSort = "price";
+
+document.getElementById("explore-sort").addEventListener("change", (e) => {
+  currentExploreSort = e.target.value;
+  if (currentExploreData) renderExploreList(currentExploreData);
+});
+
+function showExploreLoading(isLoading) {
+  document.getElementById("explore-map-loading").hidden = !isLoading;
+}
+
+function ensureExploreMap() {
+  if (exploreMap) return exploreMap;
+  exploreMap = L.map("explore-map", { zoomControl: true }).setView([48, 10], 4);
+  // CARTO's free dark basemap — no API key, and matches the radar theme far
+  // better than default OSM tiles would.
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    subdomains: "abcd",
+    maxZoom: 19,
+  }).addTo(exploreMap);
+  return exploreMap;
+}
+
+function clearExploreMarkers() {
+  exploreMarkers.forEach((m) => m.remove());
+  exploreMarkers = [];
+}
+
+function durationMinutes(offer) {
+  const dep = new Date(offer.departureTime).getTime();
+  const arr = new Date(offer.arrivalTime).getTime();
+  if (Number.isNaN(dep) || Number.isNaN(arr)) return Infinity;
+  return (arr - dep) / 60000;
+}
+
+function fmtDuration(mins) {
+  if (!Number.isFinite(mins)) return "—";
+  return `${Math.floor(mins / 60)}h${String(Math.round(mins % 60)).padStart(2, "0")}m`;
+}
+
+function viewFullList(code) {
+  document.getElementById("f-destination").value = code;
+  document.getElementById("form-flights").requestSubmit();
+}
+
+function pinPopupHtml(d) {
+  const o = d.cheapestOffer;
+  return `
+    <div class="pin-popup">
+      <div class="pp-city">${d.cityName}${d.country ? `, ${d.country}` : ""}</div>
+      <div class="pp-price">${fmtMoney(o.price)} ${o.currency}</div>
+      <div class="pp-meta">
+        ${o.carrierName ?? o.carrierCode} · ${o.stops === 0 ? "direct" : `${o.stops} stop`}<br />
+        dep ${fmtTime(o.departureTime)}
+      </div>
+      <button type="button" class="pp-link" data-code="${d.code}">View full list →</button>
+    </div>`;
+}
+
+function renderExplore(data) {
+  showExploreLoading(false);
+  currentExploreData = data;
+  const pins = data.destinationPins ?? [];
+
+  document.getElementById("explore-count").textContent = pins.length
+    ? `${pins.length} destination${pins.length === 1 ? "" : "s"} from ${data.origin}`
+    : "No destinations found";
+
+  const map = ensureExploreMap();
+  clearExploreMarkers();
+
+  if (!pins.length) {
+    document.getElementById("explore-list").innerHTML =
+      `<p class="state-msg">No offers found across ${data.destinationsSearched?.length ?? 0} destinations. Try different dates.</p>`;
+    return;
+  }
+
+  const cheapestPrice = Math.min(...pins.map((d) => d.cheapestOffer.price));
+  pins.forEach((d) => {
+    const icon = L.divIcon({
+      className: "",
+      html: `<div class="price-pin${d.cheapestOffer.price === cheapestPrice ? " is-cheapest" : ""}">${fmtMoney(d.cheapestOffer.price)} ${d.cheapestOffer.currency}</div>`,
+      iconSize: null,
+    });
+    const marker = L.marker([d.lat, d.lon], { icon }).addTo(map);
+    marker.bindPopup(pinPopupHtml(d));
+    marker.on("popupopen", () => {
+      const link = document.querySelector(`.leaflet-popup .pp-link[data-code="${d.code}"]`);
+      if (link) link.addEventListener("click", () => viewFullList(d.code));
+    });
+    exploreMarkers.push(marker);
+  });
+
+  map.fitBounds(
+    pins.map((d) => [d.lat, d.lon]),
+    { padding: [30, 30] }
+  );
+  map.invalidateSize();
+
+  renderExploreList(data);
+}
+
+function renderExploreList(data) {
+  const pins = [...(data.destinationPins ?? [])];
+  if (currentExploreSort === "stops") pins.sort((a, b) => a.cheapestOffer.stops - b.cheapestOffer.stops);
+  else if (currentExploreSort === "duration") pins.sort((a, b) => durationMinutes(a.cheapestOffer) - durationMinutes(b.cheapestOffer));
+  else pins.sort((a, b) => a.cheapestOffer.price - b.cheapestOffer.price);
+
+  const list = document.getElementById("explore-list");
+  list.innerHTML = pins
+    .map((d, i) => {
+      const o = d.cheapestOffer;
+      return `
+      <article class="explore-card" data-code="${d.code}" style="animation-delay:${i * 30}ms">
+        <div>
+          <div class="ec-dest">${d.cityName} <span style="color:var(--ink-dim); font-size:0.75rem;">${d.code}</span></div>
+          <div class="ec-meta">${o.carrierName ?? o.carrierCode} · ${o.stops === 0 ? "direct" : `${o.stops} stop`} · ${fmtDuration(durationMinutes(o))} ${personalItemTag(o.personalItemOnly)}</div>
+        </div>
+        <div class="ec-price">${fmtMoney(o.price)}<small>${o.currency}</small></div>
+      </article>`;
+    })
+    .join("");
+
+  list.querySelectorAll(".explore-card").forEach((card) => {
+    card.addEventListener("click", () => viewFullList(card.dataset.code));
+  });
+}
+
+function renderExploreError(message) {
+  document.getElementById("explore-count").textContent = "Error";
+  document.getElementById("explore-list").innerHTML = `<p class="state-msg is-error">Scan failed: ${message}</p>`;
 }
 
 // ---------- Stays ----------

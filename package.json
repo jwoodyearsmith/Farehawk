@@ -10,8 +10,8 @@
     "check:flights": "tsx src/cli.ts check-flights",
     "check:stays": "tsx src/cli.ts check-stays",
     "check:packages": "tsx src/cli.ts check-packages",
-    "cron": "tsx src/cron.ts",
     "web": "tsx src/server.ts",
+    "start": "node dist/server.js",
     "test": "vitest run"
   },
   "dependencies": {
@@ -22,6 +22,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@flydotio/dockerfile": "^0.7.10",
     "@types/better-sqlite3": "^7.6.11",
     "@types/express": "^4.17.21",
     "@types/node": "^22.5.4",

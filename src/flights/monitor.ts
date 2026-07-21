@@ -18,7 +18,13 @@ export async function checkWatchedFlights(): Promise<void> {
   const rules = loadRules();
 
   for (const params of flights) {
-    const result = await searchFlights(params);
+    // Kiwi only: this runs unattended on a schedule, so it never touches the
+    // metered SerpApi quota on its own — SerpApi is reserved for searches a
+    // person actually triggered via the web UI or CLI.
+    const result = await searchFlights(params, { includeSerpApi: false });
+    if (result.sourcesFailed.length) {
+      console.warn(`[flights] source(s) unavailable for ${params.origin}->${params.destination}: ${result.sourcesFailed.map((f) => `${f.source} (${f.reason})`).join("; ")}`);
+    }
     const best = result.offers[0];
     if (!best) {
       console.log(`[flights] No personal-item, after-${rules.flights.minDepartureHour}:00 offers for ${params.origin}->${params.destination} on ${params.departureDate}`);

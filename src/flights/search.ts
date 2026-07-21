@@ -1,102 +1,133 @@
-import { amadeusGet } from "../amadeus/client.js";
 import { loadRules } from "../config/rules.js";
-import type { FlightOffer, FlightSearchParams, FlightSearchResult } from "./types.js";
-
-interface AmadeusFlightOffersResponse {
-  data: Array<{
-    id: string;
-    price: { total: string; currency: string };
-    itineraries: Array<{
-      segments: Array<{
-        departure: { iataCode: string; at: string };
-        arrival: { iataCode: string; at: string };
-        carrierCode: string;
-      }>;
-    }>;
-    travelerPricings: Array<{
-      fareDetailsBySegment: Array<{
-        includedCheckedBags?: { quantity?: number };
-        includedCabinBags?: { quantity?: number };
-      }>;
-    }>;
-  }>;
-  dictionaries?: { carriers?: Record<string, string> };
-}
+import { mergeFlightOffers } from "./merge.js";
+import { searchKiwiFlights } from "./sources/kiwi.js";
+import { searchSerpApiFlights } from "./sources/serpapi.js";
+import type { FlightOffer, FlightSearchParams, FlightSearchResult, FlightSource } from "./types.js";
 
 function departureHour(iso: string): number {
   return new Date(iso).getHours();
 }
 
-/**
- * Amadeus's plain flight-offers search doesn't reliably expose cabin-bag
- * inclusion (only checked bags, and only sometimes). We classify "personal
- * item only" from checked-bag count plus a known-carrier allowlist rather
- * than pretending we always know for certain.
- */
-function classifyPersonalItem(
-  offer: AmadeusFlightOffersResponse["data"][number],
-  carrierCode: string,
-  personalItemCarriers: string[]
-): FlightOffer["personalItemOnly"] {
-  const fareDetails = offer.travelerPricings[0]?.fareDetailsBySegment ?? [];
-  const checkedBags = fareDetails.reduce((sum, f) => sum + (f.includedCheckedBags?.quantity ?? 0), 0);
-  const cabinBags = fareDetails.reduce((sum, f) => sum + (f.includedCabinBags?.quantity ?? 0), 0);
-
-  if (cabinBags > 0 || checkedBags > 0) return "no";
-  if (checkedBags === 0 && personalItemCarriers.includes(carrierCode)) return "yes";
-  return "unknown";
+export interface SearchFlightsOptions {
+  /**
+   * Whether to also query SerpApi. Defaults to true for interactive callers.
+   * The automated cron watch (flights/monitor.ts) passes false so an
+   * unattended, scheduled job never runs up a metered API bill on its own —
+   * SerpApi is reserved for on-demand searches a person actually triggered.
+   */
+  includeSerpApi?: boolean;
 }
 
-export async function searchFlights(params: FlightSearchParams): Promise<FlightSearchResult> {
+export async function searchFlights(params: FlightSearchParams, options: SearchFlightsOptions = {}): Promise<FlightSearchResult> {
   const rules = loadRules();
+  const includeSerpApi = options.includeSerpApi ?? true;
 
-  const response = await amadeusGet<AmadeusFlightOffersResponse>("/v2/shopping/flight-offers", {
-    originLocationCode: params.origin,
-    destinationLocationCode: params.destination,
-    departureDate: params.departureDate,
-    returnDate: params.returnDate,
-    adults: params.adults ?? 1,
-    currencyCode: rules.flights.currency,
-    max: 50,
+  const sourcesQueried: FlightSource[] = ["kiwi"];
+  if (includeSerpApi) sourcesQueried.push("serpapi");
+
+  const jobs: Promise<{ source: FlightSource; offers: FlightOffer[] }>[] = [
+    searchKiwiFlights(params, rules.flights.personalItemCarriers, rules.flights.currency).then((offers) => ({ source: "kiwi" as const, offers })),
+  ];
+  if (includeSerpApi) {
+    jobs.push(searchSerpApiFlights(params, rules.flights.personalItemCarriers, rules.flights.currency).then((offers) => ({ source: "serpapi" as const, offers })));
+  }
+
+  const settled = await Promise.allSettled(jobs);
+
+  const offersBySource: FlightOffer[][] = [];
+  const sourcesFailed: FlightSearchResult["sourcesFailed"] = [];
+
+  settled.forEach((result, i) => {
+    const source = sourcesQueried[i];
+    if (result.status === "fulfilled") {
+      offersBySource.push(result.value.offers);
+    } else {
+      sourcesFailed.push({ source, reason: (result.reason as Error).message });
+    }
   });
+
+  const merged = mergeFlightOffers(offersBySource);
 
   let excludedByBaggageFilter = 0;
   let excludedByDepartureTimeFilter = 0;
   const offers: FlightOffer[] = [];
 
-  for (const raw of response.data ?? []) {
-    const firstItinerary = raw.itineraries[0];
-    const firstSegment = firstItinerary.segments[0];
-    const lastSegment = firstItinerary.segments.at(-1)!;
-    const carrierCode = firstSegment.carrierCode;
-
-    if (rules.flights.minDepartureHour > 0 && departureHour(firstSegment.departure.at) < rules.flights.minDepartureHour) {
+  for (const offer of merged) {
+    if (rules.flights.minDepartureHour > 0 && departureHour(offer.departureTime) < rules.flights.minDepartureHour) {
       excludedByDepartureTimeFilter++;
       continue;
     }
-
-    const personalItemOnly = classifyPersonalItem(raw, carrierCode, rules.flights.personalItemCarriers);
-    if (rules.flights.personalItemOnly && personalItemOnly === "no") {
+    if (rules.flights.personalItemOnly && offer.personalItemOnly === "no") {
       excludedByBaggageFilter++;
       continue;
     }
+    offers.push(offer);
+  }
 
-    offers.push({
-      id: raw.id,
-      carrierCode,
-      carrierName: response.dictionaries?.carriers?.[carrierCode],
-      price: Number(raw.price.total),
-      currency: raw.price.currency,
-      departureAirport: firstSegment.departure.iataCode,
-      arrivalAirport: lastSegment.arrival.iataCode,
-      departureTime: firstSegment.departure.at,
-      arrivalTime: lastSegment.arrival.at,
-      stops: firstItinerary.segments.length - 1,
-      personalItemOnly,
-    });
+  return {
+    params,
+    offers,
+    excludedByBaggageFilter,
+    excludedByDepartureTimeFilter,
+    sourcesQueried,
+    sourcesFailed,
+  };
+}
+
+export interface FlightAnywhereParams {
+  origin: string;
+  departureDate: string;
+  returnDate?: string;
+  adults?: number;
+}
+
+export interface FlightAnywhereResult {
+  origin: string;
+  destinationsSearched: string[];
+  /** All offers across every destination, cheapest first — your configured filters (personal-item, departure hour) already applied per destination. */
+  offers: FlightOffer[];
+  sourcesFailed: { destination: string; source: FlightSource; reason: string }[];
+}
+
+const OFFERS_PER_DESTINATION = 3;
+
+/**
+ * "Anywhere" mode: searches every candidate destination one at a time (not
+ * in parallel — same reasoning as packages/optimize.ts's rankDestinations,
+ * to stay gentle on rate-limited/metered flight sources) and returns the
+ * combined offers sorted cheapest to most expensive.
+ *
+ * Kiwi's Tequila API does have a native "fly_to=anywhere" Nomad-style search
+ * that would do this server-side in one call, but sources/kiwi.ts's
+ * searchKiwiFlights() targets the plain /v2/search endpoint with a specific
+ * destination and applies this app's own itinerary parsing (baggage
+ * classification, route reconstruction) to that shape — swapping in Nomad's
+ * different response format isn't a safe drop-in without verifying it
+ * against real API responses first. SerpApi (Google Flights) has no
+ * anywhere-search mode at all. So both sources are looped over a curated
+ * destination list (CITY_REGISTRY) instead; each per-destination call reuses
+ * the exact same parsing and preference filtering as a normal search, which
+ * is the safer trade for now at the cost of N calls instead of one.
+ */
+export async function searchFlightsAnywhere(
+  params: FlightAnywhereParams,
+  destinations: string[],
+  options: SearchFlightsOptions = {}
+): Promise<FlightAnywhereResult> {
+  const candidates = [...new Set(destinations)].filter((d) => d !== params.origin);
+  const offers: FlightOffer[] = [];
+  const sourcesFailed: FlightAnywhereResult["sourcesFailed"] = [];
+
+  for (const destination of candidates) {
+    const result = await searchFlights(
+      { origin: params.origin, destination, departureDate: params.departureDate, returnDate: params.returnDate, adults: params.adults },
+      options
+    );
+    offers.push(...result.offers.slice(0, OFFERS_PER_DESTINATION));
+    for (const failure of result.sourcesFailed) sourcesFailed.push({ destination, ...failure });
   }
 
   offers.sort((a, b) => a.price - b.price);
 
-  return { params, offers, excludedByBaggageFilter, excludedByDepartureTimeFilter };
+  return { origin: params.origin, destinationsSearched: candidates, offers, sourcesFailed };
 }

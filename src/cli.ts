@@ -4,10 +4,17 @@ import { checkWatchedFlights } from "./flights/monitor.js";
 import { searchFlights } from "./flights/search.js";
 import { findBestPackages, rankDestinations } from "./packages/optimize.js";
 
-function printFlights(offers: Awaited<ReturnType<typeof searchFlights>>) {
-  console.log(`\n${offers.offers.length} offer(s) (excluded: ${offers.excludedByBaggageFilter} by baggage filter, ${offers.excludedByDepartureTimeFilter} by departure-time filter)\n`);
-  for (const o of offers.offers) {
-    console.log(`${o.price} ${o.currency}  ${o.carrierName ?? o.carrierCode}  ${o.departureAirport}->${o.arrivalAirport}  dep ${o.departureTime}  stops:${o.stops}  personal-item:${o.personalItemOnly}`);
+function printFlights(result: Awaited<ReturnType<typeof searchFlights>>) {
+  console.log(`\n${result.offers.length} offer(s) from [${result.sourcesQueried.join(", ")}] (excluded: ${result.excludedByBaggageFilter} by baggage filter, ${result.excludedByDepartureTimeFilter} by departure-time filter)`);
+  if (result.sourcesFailed.length) {
+    console.log(`Failed sources: ${result.sourcesFailed.map((f) => `${f.source} (${f.reason})`).join("; ")}`);
+  }
+  console.log();
+  for (const o of result.offers) {
+    console.log(
+      `${o.price} ${o.currency}  ${o.carrierName ?? o.carrierCode}  ${o.departureAirport}->${o.arrivalAirport}  dep ${o.departureTime}  stops:${o.stops}  ` +
+        `personal-item:${o.personalItemOnly}  confirmed by:[${o.sources.join(", ")}]`
+    );
   }
 }
 

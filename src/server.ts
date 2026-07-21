@@ -1,10 +1,13 @@
 import express from "express";
+import cron from "node-cron";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { searchAccommodation } from "./accommodation/search.js";
 import { getCitiesInCountry, CITY_REGISTRY } from "./accommodation/geo.js";
-import { searchFlights } from "./flights/search.js";
+import { searchFlights, searchFlightsAnywhere } from "./flights/search.js";
+import { searchAirports } from "./flights/airports.js";
 import { findBestPackages, rankDestinations } from "./packages/optimize.js";
+import { checkWatchedFlights } from "./flights/monitor.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -19,6 +22,52 @@ function asString(v: unknown): string | undefined {
 
 app.get("/api/cities", (_req, res) => {
   res.json(Object.values(CITY_REGISTRY).map((c) => ({ code: c.cityCode, name: c.cityName, country: c.country })));
+});
+
+app.get("/api/airports", (req, res) => {
+  const query = asString(req.query.q) ?? "";
+  res.json(searchAirports(query));
+});
+
+app.get("/api/flights/anywhere", async (req, res) => {
+  try {
+    const origin = asString(req.query.origin);
+    const departureDate = asString(req.query.departureDate);
+    const returnDate = asString(req.query.returnDate);
+    if (!origin || !departureDate) {
+      return res.status(400).json({ error: "origin and departureDate are required" });
+    }
+    const destinations = [...new Set(Object.values(CITY_REGISTRY).map((c) => c.airport.code))];
+    const result = await searchFlightsAnywhere({ origin, departureDate, returnDate }, destinations);
+
+    // Map-pin summary: cheapest offer per destination, plus the coordinates
+    // the explore map needs. Built here (not in flights/search.ts) since only
+    // this layer already depends on the accommodation-domain CITY_REGISTRY.
+    const cityByAirportCode = new Map(Object.values(CITY_REGISTRY).map((c) => [c.airport.code, c]));
+    const cheapestByDestination = new Map<string, (typeof result.offers)[number]>();
+    for (const offer of result.offers) {
+      const existing = cheapestByDestination.get(offer.arrivalAirport);
+      if (!existing || offer.price < existing.price) cheapestByDestination.set(offer.arrivalAirport, offer);
+    }
+    const destinationPins = [...cheapestByDestination.entries()]
+      .map(([code, offer]) => {
+        const city = cityByAirportCode.get(code);
+        return {
+          code,
+          cityName: city?.cityName ?? code,
+          country: city?.country,
+          lat: city?.airport.lat,
+          lon: city?.airport.lon,
+          cheapestOffer: offer,
+        };
+      })
+      .filter((d) => d.lat !== undefined && d.lon !== undefined)
+      .sort((a, b) => a.cheapestOffer.price - b.cheapestOffer.price);
+
+    res.json({ ...result, destinationPins });
+  } catch (err) {
+    res.status(502).json({ error: (err as Error).message });
+  }
 });
 
 app.get("/api/flights", async (req, res) => {
@@ -90,3 +139,17 @@ app.get("/api/packages", async (req, res) => {
 app.listen(PORT, () => {
   console.log(`Farehawk web UI running at http://localhost:${PORT}`);
 });
+
+const CRON_SCHEDULE = process.env.FAREHAWK_CRON_SCHEDULE ?? "0 */4 * * *"; // every 4 hours by default
+
+async function runPriceCheck() {
+  try {
+    await checkWatchedFlights();
+  } catch (err) {
+    console.error("[cron] check-flights run failed:", err);
+  }
+}
+
+console.log(`[cron] Farehawk flight watcher scheduled: "${CRON_SCHEDULE}"`);
+runPriceCheck();
+cron.schedule(CRON_SCHEDULE, runPriceCheck);
