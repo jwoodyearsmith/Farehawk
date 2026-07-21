@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Farehawk — Personal-item flights &amp; best-value stays</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🦅</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="radar-field" aria-hidden="true">
+    <div class="radar-grid"></div>
+    <div class="radar-sweep"></div>
+  </div>
+
+  <header class="site-header">
+    <div class="wordmark">
+      <svg class="hawk-mark" viewBox="0 0 48 48" aria-hidden="true">
+        <path d="M24 4 L44 24 L24 44 L4 24 Z" fill="none" stroke="currentColor" stroke-width="1.5"/>
+        <path d="M24 12 L36 24 L24 36 L12 24 Z" fill="currentColor" opacity="0.15"/>
+        <circle cx="24" cy="24" r="3" fill="currentColor"/>
+      </svg>
+      <div>
+        <h1>Farehawk</h1>
+        <p class="tagline">Personal-item fares. Weighted-review stays. One radar for both.</p>
+      </div>
+    </div>
+    <div class="header-readout">
+      <span class="readout-label">STATUS</span>
+      <span class="readout-value" id="api-status">CHECKING…</span>
+    </div>
+  </header>
+
+  <nav class="tab-bar" role="tablist" aria-label="Search mode">
+    <button class="tab" data-tab="flights" role="tab" aria-selected="true">01 · FLIGHTS</button>
+    <button class="tab" data-tab="stays" role="tab" aria-selected="false">02 · STAYS</button>
+    <button class="tab" data-tab="packages" role="tab" aria-selected="false">03 · PACKAGES</button>
+  </nav>
+
+  <main>
+    <!-- FLIGHTS -->
+    <section class="panel" id="panel-flights" data-panel="flights">
+      <form class="deck" id="form-flights">
+        <div class="field">
+          <label for="f-origin">Origin</label>
+          <input id="f-origin" name="origin" maxlength="3" placeholder="LON" value="LON" required />
+        </div>
+        <div class="field">
+          <label for="f-destination">Destination</label>
+          <input id="f-destination" name="destination" maxlength="3" placeholder="BCN" value="BCN" required />
+        </div>
+        <div class="field">
+          <label for="f-depart">Depart</label>
+          <input id="f-depart" name="departureDate" type="date" required />
+        </div>
+        <div class="field">
+          <label for="f-return">Return (optional)</label>
+          <input id="f-return" name="returnDate" type="date" />
+        </div>
+        <button class="scan-btn" type="submit">
+          <span>Scan flights</span>
+        </button>
+      </form>
+      <p class="hint">Only personal-item fares departing after your configured hour are shown, per <code>farehawk.config.json</code>.</p>
+      <div class="results" id="results-flights" aria-live="polite"></div>
+    </section>
+
+    <!-- STAYS -->
+    <section class="panel" id="panel-stays" data-panel="stays" hidden>
+      <form class="deck" id="form-stays">
+        <div class="field">
+          <label for="s-citycode">City code</label>
+          <input id="s-citycode" name="cityCode" maxlength="3" placeholder="BCN" value="BCN" required />
+        </div>
+        <div class="field">
+          <label for="s-cityname">City name</label>
+          <input id="s-cityname" name="cityName" placeholder="Barcelona" value="Barcelona" required />
+        </div>
+        <div class="field">
+          <label for="s-checkin">Check-in</label>
+          <input id="s-checkin" name="checkIn" type="date" required />
+        </div>
+        <div class="field">
+          <label for="s-checkout">Check-out</label>
+          <input id="s-checkout" name="checkOut" type="date" required />
+        </div>
+        <button class="scan-btn" type="submit">
+          <span>Scan stays</span>
+        </button>
+      </form>
+      <p class="hint">Ranked by weighted value — price, review score weighted by volume + recency, and proximity to centre/airport.</p>
+      <div class="results" id="results-stays" aria-live="polite"></div>
+    </section>
+
+    <!-- PACKAGES -->
+    <section class="panel" id="panel-packages" data-panel="packages" hidden>
+      <form class="deck deck-packages" id="form-packages">
+        <div class="field">
+          <label for="p-origin">Origin</label>
+          <input id="p-origin" name="origin" maxlength="3" placeholder="LON" value="LON" required />
+        </div>
+        <div class="field">
+          <label for="p-mode">Destination mode</label>
+          <select id="p-mode" name="mode">
+            <option value="destination">Fixed city</option>
+            <option value="country">Anywhere in country</option>
+          </select>
+        </div>
+        <div class="field" id="p-destination-field">
+          <label for="p-destination">Destination city code</label>
+          <input id="p-destination" name="destination" maxlength="3" placeholder="BCN" value="BCN" />
+        </div>
+        <div class="field" id="p-country-field" hidden>
+          <label for="p-country">Country</label>
+          <input id="p-country" name="country" placeholder="Spain" />
+        </div>
+        <div class="field">
+          <label for="p-depart">Depart</label>
+          <input id="p-depart" name="departureDate" type="date" required />
+        </div>
+        <div class="field">
+          <label for="p-return">Return</label>
+          <input id="p-return" name="returnDate" type="date" required />
+        </div>
+        <div class="field">
+          <label for="p-travelers">Travelers</label>
+          <input id="p-travelers" name="travelers" type="number" min="1" value="2" required />
+        </div>
+        <div class="field">
+          <label for="p-budget">Total budget</label>
+          <input id="p-budget" name="budget" type="number" min="1" value="600" required />
+        </div>
+        <div class="field">
+          <label for="p-currency">Currency</label>
+          <input id="p-currency" name="currency" maxlength="3" value="GBP" required />
+        </div>
+        <button class="scan-btn" type="submit">
+          <span>Optimise package</span>
+        </button>
+      </form>
+      <p class="hint">Ranks flight + stay combinations together — not cheapest flight plus cheapest room. 70% weight on stay value, 30% on budget headroom.</p>
+      <div class="results" id="results-packages" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>Coverage: Booking.com-family, Expedia-family, and GDS hotel inventory via Amadeus (+ Hotellook if configured). No Airbnb — no public search API exists for it.</p>
+  </footer>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

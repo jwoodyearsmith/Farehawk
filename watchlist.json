@@ -1,0 +1,10 @@
+{
+  "flights": [
+    {
+      "origin": "LON",
+      "destination": "BCN",
+      "departureDate": "2026-09-04",
+      "returnDate": "2026-09-07"
+    }
+  ]
+}

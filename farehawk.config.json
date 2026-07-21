@@ -1,0 +1,26 @@
+{
+  "flights": {
+    "originAirport": "LON",
+    "minDepartureHour": 18,
+    "personalItemOnly": true,
+    "currency": "GBP",
+    "priceDropAlertPercent": 10,
+    "personalItemCarriers": ["FR", "W6", "U2", "VY", "PC", "WF"]
+  },
+  "accommodation": {
+    "guests": 2,
+    "rooms": 1,
+    "minWeightedReviewScore": 7.5,
+    "minReviewCount": 20,
+    "unverifiedBelowReviewCount": 10,
+    "currency": "GBP",
+    "weights": {
+      "price": 0.4,
+      "reviewQuality": 0.35,
+      "location": 0.25
+    }
+  },
+  "packages": {
+    "packageOptionsToShow": 3
+  }
+}
